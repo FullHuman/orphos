@@ -52,6 +52,7 @@ use crate::constants::MASK_SIZE;
 use crate::types::*;
 
 pub mod encoded;
+pub mod genetic_code;
 pub mod io;
 pub mod processing;
 

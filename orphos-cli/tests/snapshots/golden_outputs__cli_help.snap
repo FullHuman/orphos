@@ -16,6 +16,8 @@ Options:
   -m, --mask                       Mask runs of N's
   -q, --quiet                      Quiet mode
   -t, --training <FILE>            Training file
+  -a, --proteins <FILE>            Also write the protein translations of the genes (FASTA)
+  -d, --nucleotides <FILE>         Also write the nucleotide sequences of the genes (FASTA)
   -g, --translation-table <TABLE>  Translation table (1-25)
   -h, --help                       Print help
   -V, --version                    Print version
