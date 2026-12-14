@@ -119,6 +119,9 @@ orphos -i input.fasta -t training.trn -o output.gbk
 
 # Metagenomic mode
 orphos -i metagenome.fasta -p meta -o output.gff
+
+# Also write protein and nucleotide FASTA for each gene (as Prodigal -a and -d)
+orphos -i genome.fasta -f gff -o genes.gff -a proteins.faa -d genes.fna
 ```
 
 ### Python
