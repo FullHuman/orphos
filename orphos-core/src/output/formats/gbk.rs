@@ -1,6 +1,11 @@
 use std::io::Write;
 
-use crate::{results::OrphosResults, types::OrphosError};
+use bio::bio_types::strand::Strand;
+
+use crate::{
+    results::OrphosResults,
+    types::{Gene, OrphosError},
+};
 
 /// Write results in GenBank format
 pub fn write_gbk_format<W: Write>(
@@ -8,22 +13,11 @@ pub fn write_gbk_format<W: Write>(
     results: &OrphosResults,
 ) -> Result<(), OrphosError> {
     for (i, gene) in results.genes.iter().enumerate() {
-        if gene.coordinates.begin > gene.coordinates.end {
-            writeln!(
-                writer,
-                "     CDS             join({}..{},1..{})",
-                gene.coordinates.begin + 1,
-                results.sequence_info.length,
-                gene.coordinates.end + 1
-            )?;
-        } else {
-            writeln!(
-                writer,
-                "     CDS             {}..{}",
-                gene.coordinates.begin + 1, // GenBank uses 1-based coordinates
-                gene.coordinates.end + 1
-            )?;
-        }
+        writeln!(
+            writer,
+            "     CDS             {}",
+            gbk_location(gene, results.sequence_info.length)
+        )?;
         writeln!(
             writer,
             "                     /locus_tag=\"{}_{}\"",
@@ -38,13 +32,46 @@ pub fn write_gbk_format<W: Write>(
     }
     Ok(())
 }
+
+/// The GenBank location of a gene, written as Prodigal writes it.
+///
+/// Coordinates are 1-based and inclusive, as they are in the GFF output, so
+/// they are written as they are. A reverse-strand gene is wrapped in
+/// `complement(...)`, and a gene running off the sequence edge gets `<` at
+/// its start or `>` at its end, in forward coordinates. A gene that wraps the
+/// origin of a circular sequence (`begin > end`) is written as a join of its
+/// two segments, which carries no edge markers.
+fn gbk_location(gene: &Gene, sequence_length: usize) -> String {
+    let begin = gene.coordinates.begin;
+    let end = gene.coordinates.end;
+    let location = if begin > end {
+        format!("join({begin}..{sequence_length},1..{end})")
+    } else {
+        let left = if gene.annotation.is_partial_left {
+            "<"
+        } else {
+            ""
+        };
+        let right = if gene.annotation.is_partial_right {
+            ">"
+        } else {
+            ""
+        };
+        format!("{left}{begin}..{right}{end}")
+    };
+    match gene.coordinates.strand {
+        Strand::Reverse => format!("complement({location})"),
+        Strand::Forward | Strand::Unknown => location,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bio::bio_types::strand::Strand;
 
     use crate::{
         results::{OrphosResults, SequenceInfo},
-        types::{Gene, GeneCoordinates, GeneScore, Training},
+        types::{Gene, GeneAnnotation, GeneCoordinates, GeneScore, Training},
     };
 
     use super::*;
@@ -76,8 +103,8 @@ mod tests {
         let mut buffer = Vec::new();
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 99, // 0-based
-                end: 299,
+                begin: 100, // 1-based, as in the GFF output
+                end: 300,
                 ..Default::default()
             },
             score: GeneScore {
@@ -115,8 +142,8 @@ mod tests {
         let genes = vec![
             Gene {
                 coordinates: GeneCoordinates {
-                    begin: 0,
-                    end: 100,
+                    begin: 1,
+                    end: 101,
                     ..Default::default()
                 },
                 score: GeneScore {
@@ -127,8 +154,8 @@ mod tests {
             },
             Gene {
                 coordinates: GeneCoordinates {
-                    begin: 200,
-                    end: 400,
+                    begin: 201,
+                    end: 401,
                     strand: Strand::Forward,
                     start_index: 0,
                     stop_index: 0,
@@ -278,6 +305,150 @@ mod tests {
         assert!(result.is_ok());
 
         let output = String::from_utf8(buffer).unwrap();
-        assert!(output.contains("CDS             join(901..1000,1..101)"));
+        assert!(output.contains("CDS             join(900..1000,1..100)"));
+    }
+
+    /// Renders one gene of a sequence of the given length as GenBank.
+    fn gbk_for(gene: Gene, length: usize) -> String {
+        let results = OrphosResults {
+            genes: vec![gene],
+            sequence_info: SequenceInfo {
+                number: 1,
+                header: "seq".to_string(),
+                length,
+                description: None,
+                gc_content: 0.5,
+                num_genes: 1,
+            },
+            training_used: Training::default().into(),
+            metagenomic_model: None,
+        };
+        let mut buffer = Vec::new();
+        write_gbk_format(&mut buffer, &results).unwrap();
+        String::from_utf8(buffer).unwrap()
+    }
+
+    /// The location of the first CDS feature, which is the first line of
+    /// the output.
+    fn first_location(output: &str) -> &str {
+        output.lines().next().unwrap()
+    }
+
+    #[test]
+    fn test_write_gbk_format_reverse_strand_is_complement_of_gff_coordinates() {
+        let gene = Gene {
+            coordinates: GeneCoordinates {
+                begin: 164,
+                end: 979,
+                strand: Strand::Reverse,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let gbk = gbk_for(gene.clone(), 300_349);
+        assert_eq!(
+            first_location(&gbk),
+            "     CDS             complement(164..979)"
+        );
+
+        let results = OrphosResults {
+            genes: vec![gene],
+            sequence_info: SequenceInfo {
+                number: 1,
+                header: "seq".to_string(),
+                length: 300_349,
+                description: None,
+                gc_content: 0.5,
+                num_genes: 1,
+            },
+            training_used: Training::default().into(),
+            metagenomic_model: None,
+        };
+        let mut gff = Vec::new();
+        super::super::gff::write_gff_format(&mut gff, &results).unwrap();
+        let gff = String::from_utf8(gff).unwrap();
+        assert!(
+            gff.lines()
+                .any(|line| line.contains("\t164\t979\t") && line.contains("\t-\t")),
+            "GFF line for the same gene: {gff}"
+        );
+    }
+
+    #[test]
+    fn test_write_gbk_format_partial_gene_marks_edge_with_angle_brackets() {
+        // Gene running off the left edge of a forward-strand gene.
+        let left = Gene {
+            coordinates: GeneCoordinates {
+                begin: 1,
+                end: 500,
+                strand: Strand::Forward,
+                ..Default::default()
+            },
+            annotation: GeneAnnotation {
+                is_partial_left: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            first_location(&gbk_for(left, 1000)),
+            "     CDS             <1..500"
+        );
+
+        // Gene running off the right edge of a reverse-strand gene: the
+        // edge is the end of the location, as Prodigal writes it.
+        let right = Gene {
+            coordinates: GeneCoordinates {
+                begin: 299_327,
+                end: 300_349,
+                strand: Strand::Reverse,
+                ..Default::default()
+            },
+            annotation: GeneAnnotation {
+                is_partial_right: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            first_location(&gbk_for(right, 300_349)),
+            "     CDS             complement(299327..>300349)"
+        );
+
+        // Gene running off the left edge of a reverse-strand gene.
+        let reverse_left = Gene {
+            coordinates: GeneCoordinates {
+                begin: 1,
+                end: 500,
+                strand: Strand::Reverse,
+                ..Default::default()
+            },
+            annotation: GeneAnnotation {
+                is_partial_left: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            first_location(&gbk_for(reverse_left, 1000)),
+            "     CDS             complement(<1..500)"
+        );
+    }
+
+    #[test]
+    fn test_write_gbk_format_wrapped_reverse_gene_is_complement_of_join() {
+        let gene = Gene {
+            coordinates: GeneCoordinates {
+                begin: 900,
+                end: 100,
+                strand: Strand::Reverse,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            first_location(&gbk_for(gene, 1000)),
+            "     CDS             complement(join(900..1000,1..100))"
+        );
     }
 }

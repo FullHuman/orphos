@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- GenBank output (`-f gbk`) writes gene locations with the coordinates of the
+  GFF output. It used to shift every location by one base, and it wrote
+  reverse-strand genes as forward-strand locations; they are now written as
+  `complement(...)`, and genes running off a sequence edge get the `<` and
+  `>` markers that Prodigal writes.
+
 ## [0.5.0] - 2026-11-10
 
 ### Added
