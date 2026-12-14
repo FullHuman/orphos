@@ -205,7 +205,8 @@ mod tests {
 
         let output = String::from_utf8(buffer).unwrap();
         assert!(output.contains("CDS"));
-        assert!(output.contains("100..300"));
+        // Same 1-based coordinates as the GFF line for this gene (99 and 299).
+        assert!(output.contains("99..299"));
         assert!(output.contains("test_seq_1"));
         assert!(output.contains("confidence=95.50"));
     }
