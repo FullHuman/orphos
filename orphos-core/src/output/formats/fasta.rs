@@ -65,19 +65,26 @@ pub fn write_nucleotides_format<W: Write>(
 }
 
 /// The bases of a gene on its coding strand, from the start codon to the
-/// stop codon, in upper case as Prodigal writes them. A gene that wraps the
-/// origin of a circular sequence (`begin > end`) is read across the origin.
+/// stop codon, as Prodigal writes them: in upper case, and N for every letter
+/// other than A, C, G and T. A gene that wraps the origin of a circular
+/// sequence (`begin > end`) is read across the origin.
 fn gene_bases(gene: &Gene, sequence: &[u8]) -> Vec<u8> {
     let begin = gene.coordinates.begin;
     let end = gene.coordinates.end;
-    let forward: Vec<u8> = if begin > end {
+    let mut bases: Vec<u8> = if begin > end {
         [&sequence[begin - 1..], &sequence[..end]].concat()
     } else {
         sequence[begin - 1..end].to_vec()
     };
+    for base in &mut bases {
+        *base = match base.to_ascii_uppercase() {
+            base @ (b'A' | b'C' | b'G' | b'T') => base,
+            _ => b'N',
+        };
+    }
     match gene.coordinates.strand {
-        Strand::Reverse => reverse_complement(&forward),
-        Strand::Forward | Strand::Unknown => forward.to_ascii_uppercase(),
+        Strand::Reverse => reverse_complement(&bases),
+        Strand::Forward | Strand::Unknown => bases,
     }
 }
 
@@ -85,7 +92,7 @@ fn reverse_complement(bases: &[u8]) -> Vec<u8> {
     bases
         .iter()
         .rev()
-        .map(|base| match base.to_ascii_uppercase() {
+        .map(|base| match *base {
             b'A' => b'T',
             b'T' => b'A',
             b'C' => b'G',
@@ -229,6 +236,19 @@ mod tests {
                 .starts_with(">seq_1 # 4 # 12 # -1 # ID=1_1;partial=00;start_type=ATG;")
         );
         assert_eq!(lines.next(), Some("MA*"));
+    }
+
+    #[test]
+    fn test_ambiguous_bases_are_written_as_n_on_both_strands() {
+        // Prodigal knows no base but A, C, G and T, and writes any other as N.
+        let forward = results_with(vec![gene(1, 9, Strand::Forward, StartType::Atg, false)], 11);
+        let output = nucleotides(&forward, b"atgRCTTAA");
+        assert_eq!(output.lines().nth(1), Some("ATGNCTTAA"));
+        assert_eq!(proteins(&forward, b"atgRCTTAA").lines().nth(1), Some("MX*"));
+
+        let reverse = results_with(vec![gene(1, 9, Strand::Reverse, StartType::Atg, false)], 11);
+        let output = nucleotides(&reverse, b"TTAAGRCAT");
+        assert_eq!(output.lines().nth(1), Some("ATGNCTTAA"));
     }
 
     #[test]
