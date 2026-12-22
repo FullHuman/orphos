@@ -90,6 +90,8 @@ cat genome.fasta | orphos > genes.gbk
 | Option | Short | Long | Default | Description |
 |--------|-------|------|---------|-------------|
 | Format | `-f` | `--format` | `gbk` | Output format: `gbk`, `gff`, `sco`, `gca`, `bed` |
+| Protein FASTA | `-a` | `--proteins` | - | Also write the protein translations of the genes to this file, as Prodigal's `-a` |
+| Nucleotide FASTA | `-d` | `--nucleotides` | - | Also write the nucleotide sequences of the genes to this file, as Prodigal's `-d` |
 
 ### Analysis Options
 

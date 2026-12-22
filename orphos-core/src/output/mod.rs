@@ -52,12 +52,14 @@ use std::io::Write;
 
 mod formats {
     pub mod bed;
+    pub mod fasta;
     pub mod gbk;
     pub mod gca;
     pub mod gff;
     pub mod sco;
 }
 
+pub use formats::fasta::{write_nucleotides_format, write_proteins_format};
 use formats::{
     bed::write_bed_format,
     gbk::write_gbk_format,

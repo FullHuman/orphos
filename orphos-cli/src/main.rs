@@ -29,6 +29,8 @@
 //! - `-m, --mask`: Mask runs of N's
 //! - `-q, --quiet`: Suppress progress messages
 //! - `-g, --translation-table <TABLE>`: Translation table 1-25 (default: auto)
+//! - `-a, --proteins <FILE>`: Also write the protein translations of the genes (FASTA)
+//! - `-d, --nucleotides <FILE>`: Also write the nucleotide sequences of the genes (FASTA)
 //!
 //! ## Examples
 //!
@@ -56,7 +58,7 @@
 
 use clap::{Arg, ArgAction, Command};
 use orphos_core::config::{OrphosConfig, OutputFormat};
-use orphos_core::output::write_all_results;
+use orphos_core::output::{write_all_results, write_nucleotides_format, write_proteins_format};
 use orphos_core::*;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -158,6 +160,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .help("Training file"),
         )
         .arg(
+            Arg::new("proteins")
+                .short('a')
+                .long("proteins")
+                .value_name("FILE")
+                .help("Also write the protein translations of the genes (FASTA)"),
+        )
+        .arg(
+            Arg::new("nucleotides")
+                .short('d')
+                .long("nucleotides")
+                .value_name("FILE")
+                .help("Also write the nucleotide sequences of the genes (FASTA)"),
+        )
+        .arg(
             Arg::new("translation-table")
                 .short('g')
                 .long("translation-table")
@@ -201,8 +217,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let orphos = OrphosAnalyzer::new(options);
-    let results = if let Some(input_file) = matches.get_one::<String>("input") {
-        orphos.analyze_fasta_file(input_file)?
+    let proteins_path = matches.get_one::<String>("proteins");
+    let nucleotides_path = matches.get_one::<String>("nucleotides");
+    // The bases are kept only when a FASTA output needs them.
+    let (results, sequences) = if let Some(input_file) = matches.get_one::<String>("input") {
+        let records = sequence::io::read_fasta_sequences(input_file)?;
+        let kept = (proteins_path.is_some() || nucleotides_path.is_some()).then(|| records.clone());
+        (orphos.analyze_sequences(records)?, kept)
     } else {
         unimplemented!("Reading from stdin is not yet implemented");
     };
@@ -216,6 +237,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     write_all_results(&mut writer, &results, orphos.config.output_format)?;
+
+    if let Some(sequences) = &sequences {
+        if let Some(path) = proteins_path {
+            let mut file = BufWriter::new(File::create(path)?);
+            for (result, (_, _, bases)) in results.iter().zip(sequences) {
+                write_proteins_format(&mut file, result, bases)?;
+            }
+            file.flush()?;
+        }
+        if let Some(path) = nucleotides_path {
+            let mut file = BufWriter::new(File::create(path)?);
+            for (result, (_, _, bases)) in results.iter().zip(sequences) {
+                write_nucleotides_format(&mut file, result, bases)?;
+            }
+            file.flush()?;
+        }
+    }
 
     if !matches.get_flag("quiet") {
         eprintln!(

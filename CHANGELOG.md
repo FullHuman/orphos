@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `-a/--proteins` and `-d/--nucleotides` write the protein translations and
+  the nucleotide sequences of the genes as FASTA, in the same run as the main
+  output and in Prodigal's format: the same headers, reverse complements on
+  the reverse strand, and the translation table in use.
+
 ## [0.5.0] - 2026-11-10
 
 ### Added

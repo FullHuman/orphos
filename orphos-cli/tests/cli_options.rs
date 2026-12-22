@@ -113,3 +113,54 @@ fn boolean_flags_take_no_value() {
         .assert()
         .failure();
 }
+
+#[test]
+fn proteins_and_nucleotides_options_write_fasta_with_the_main_output() {
+    if !std::path::Path::new(FRAGMENT).exists() {
+        eprintln!("Skipping: fixture missing");
+        return;
+    }
+    let gff_out = NamedTempFile::new().unwrap();
+    let proteins = NamedTempFile::new().unwrap();
+    let nucleotides = NamedTempFile::new().unwrap();
+    Command::cargo_bin("orphos")
+        .unwrap()
+        .args(["-i", FRAGMENT, "-f", "gff", "-q", "-o"])
+        .arg(gff_out.path())
+        .arg("-a")
+        .arg(proteins.path())
+        .arg("-d")
+        .arg(nucleotides.path())
+        .assert()
+        .success();
+
+    // One record per predicted gene, as the main output has one CDS line.
+    let gff = fs::read_to_string(gff_out.path()).unwrap();
+    let genes = gff.lines().filter(|line| !line.starts_with('#')).count();
+    let protein_text = fs::read_to_string(proteins.path()).unwrap();
+    let nucleotide_text = fs::read_to_string(nucleotides.path()).unwrap();
+    assert!(genes > 0);
+    assert_eq!(protein_text.matches('>').count(), genes);
+    assert_eq!(nucleotide_text.matches('>').count(), genes);
+
+    if prodigal_available() {
+        let prodigal_proteins = NamedTempFile::new().unwrap();
+        let prodigal_nucleotides = NamedTempFile::new().unwrap();
+        let status = std::process::Command::new(prodigal_binary())
+            .args(["-i", FRAGMENT, "-o", "/dev/null", "-q", "-a"])
+            .arg(prodigal_proteins.path())
+            .arg("-d")
+            .arg(prodigal_nucleotides.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            fs::read_to_string(prodigal_proteins.path()).unwrap(),
+            protein_text
+        );
+        assert_eq!(
+            fs::read_to_string(prodigal_nucleotides.path()).unwrap(),
+            nucleotide_text
+        );
+    }
+}
