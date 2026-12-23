@@ -180,8 +180,8 @@ mod tests {
             },
             genes: vec![Gene {
                 coordinates: GeneCoordinates {
-                    begin: 99,
-                    end: 299,
+                    begin: 100,
+                    end: 300,
                     strand: Strand::Forward,
                     ..Default::default()
                 },

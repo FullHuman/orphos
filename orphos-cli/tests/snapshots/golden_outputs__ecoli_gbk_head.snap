@@ -3,28 +3,28 @@ source: orphos-cli/tests/golden_outputs.rs
 assertion_line: 67
 expression: head
 ---
-     CDS             4..99
+     CDS             <3..98
                      /locus_tag="NC_000913.3:1-4641652_1"
                      /confidence=56.57
-     CDS             338..2800
+     CDS             337..2799
                      /locus_tag="NC_000913.3:1-4641652_2"
                      /confidence=99.99
-     CDS             2802..3734
+     CDS             2801..3733
                      /locus_tag="NC_000913.3:1-4641652_3"
                      /confidence=100.00
-     CDS             3735..5021
+     CDS             3734..5020
                      /locus_tag="NC_000913.3:1-4641652_4"
                      /confidence=99.99
-     CDS             5235..5531
+     CDS             5234..5530
                      /locus_tag="NC_000913.3:1-4641652_5"
                      /confidence=86.81
-     CDS             5684..6460
+     CDS             complement(5683..6459)
                      /locus_tag="NC_000913.3:1-4641652_6"
                      /confidence=100.00
-     CDS             6530..7960
+     CDS             complement(6529..7959)
                      /locus_tag="NC_000913.3:1-4641652_7"
                      /confidence=100.00
-     CDS             8239..9192
+     CDS             8238..9191
                      /locus_tag="NC_000913.3:1-4641652_8"
                      /confidence=100.00
-     CDS             9307..9894
+     CDS             9306..9893
