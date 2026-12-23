@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 
 - `-a/--proteins` and `-d/--nucleotides` write the protein translations and
   the nucleotide sequences of the genes as FASTA, in the same run as the main
   output and in Prodigal's format: the same headers, reverse complements on
   the reverse strand, and the translation table in use.
+- `output::write_proteins_format` and `output::write_nucleotides_format` write
+  the same records from the library, and `sequence::genetic_code` gives the
+  amino acid of every codon under each supported translation table.
 
 ### Fixed
 
@@ -212,6 +217,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for circular sequences (https://github.com/FullHuman/orphos/issues/5)
 - Support for BED output (https://github.com/FullHuman/orphos/issues/4)
 
+[0.6.0]: https://github.com/FullHuman/orphos/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/FullHuman/orphos/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/FullHuman/orphos/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/FullHuman/orphos/compare/v0.2.0...v0.3.0
