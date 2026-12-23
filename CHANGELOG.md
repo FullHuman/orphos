@@ -16,11 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- GenBank output (`-f gbk`) writes gene locations with the coordinates of the
-  GFF output. It used to shift every location by one base, and it wrote
-  reverse-strand genes as forward-strand locations; they are now written as
-  `complement(...)`, and genes running off a sequence edge get the `<` and
-  `>` markers that Prodigal writes.
+- GenBank output (`-f gbk`, the default) writes gene locations with the
+  coordinates of the GFF output. It used to shift every location by one base,
+  and it wrote reverse-strand genes as forward-strand locations; they are now
+  written as `complement(...)`, and genes running off a sequence edge get the
+  `<` and `>` markers that Prodigal writes.
+- SCO, GCA and BED output (`-f sco`, `-f gca`, `-f bed`) had the same shift of
+  one base. SCO and GCA now have the coordinates of the GFF output, and BED
+  the same positions with a 0-based start and an exclusive end, as
+  documented. GFF output was right and is unchanged. Earlier versions place
+  every gene one base too far to the right in the other formats; code that
+  corrects for this has to stop doing so.
 
 ## [0.5.0] - 2026-11-10
 

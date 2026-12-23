@@ -4,7 +4,9 @@ use bio::bio_types::strand::Strand;
 
 use crate::{results::OrphosResults, types::OrphosError};
 
-/// Write results in GCA format
+/// Write results in GCA format.
+///
+/// Coordinates are 1-based and inclusive, as in the GFF output.
 pub fn write_gca_format<W: Write>(
     writer: &mut W,
     results: &OrphosResults,
@@ -19,8 +21,8 @@ pub fn write_gca_format<W: Write>(
         writeln!(
             writer,
             "{}\t{}\t{}",
-            gene.coordinates.begin + 1,
-            gene.coordinates.end + 1,
+            gene.coordinates.begin,
+            gene.coordinates.end,
             match gene.coordinates.strand {
                 Strand::Forward => "+",
                 Strand::Reverse => "-",
@@ -57,8 +59,8 @@ mod tests {
             },
             genes: vec![Gene {
                 coordinates: GeneCoordinates {
-                    begin: 99,
-                    end: 299,
+                    begin: 100,
+                    end: 300,
                     strand: Strand::Forward,
                     ..Default::default()
                 },
@@ -90,8 +92,8 @@ mod tests {
             },
             genes: vec![Gene {
                 coordinates: GeneCoordinates {
-                    begin: 199,
-                    end: 399,
+                    begin: 200,
+                    end: 400,
                     strand: Strand::Reverse,
                     ..Default::default()
                 },
@@ -124,8 +126,8 @@ mod tests {
             genes: vec![
                 Gene {
                     coordinates: GeneCoordinates {
-                        begin: 0,
-                        end: 299,
+                        begin: 1,
+                        end: 300,
                         strand: Strand::Forward,
                         ..Default::default()
                     },
@@ -133,8 +135,8 @@ mod tests {
                 },
                 Gene {
                     coordinates: GeneCoordinates {
-                        begin: 499,
-                        end: 799,
+                        begin: 500,
+                        end: 800,
                         strand: Strand::Reverse,
                         ..Default::default()
                     },
@@ -142,8 +144,8 @@ mod tests {
                 },
                 Gene {
                     coordinates: GeneCoordinates {
-                        begin: 999,
-                        end: 1199,
+                        begin: 1000,
+                        end: 1200,
                         strand: Strand::Unknown,
                         ..Default::default()
                     },
@@ -204,8 +206,8 @@ mod tests {
             },
             genes: vec![Gene {
                 coordinates: GeneCoordinates {
-                    begin: 49,
-                    end: 149,
+                    begin: 50,
+                    end: 150,
                     strand: Strand::Unknown,
                     ..Default::default()
                 },

@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn test_write_gbk_format_partial_gene_marks_edge_with_angle_brackets() {
-        // Gene running off the left edge of a forward-strand gene.
+        // Forward-strand gene running off the left edge of the sequence.
         let left = Gene {
             coordinates: GeneCoordinates {
                 begin: 1,
@@ -395,7 +395,7 @@ mod tests {
             "     CDS             <1..500"
         );
 
-        // Gene running off the right edge of a reverse-strand gene: the
+        // Reverse-strand gene running off the right edge of the sequence: the
         // edge is the end of the location, as Prodigal writes it.
         let right = Gene {
             coordinates: GeneCoordinates {
@@ -415,7 +415,26 @@ mod tests {
             "     CDS             complement(299327..>300349)"
         );
 
-        // Gene running off the left edge of a reverse-strand gene.
+        // Forward-strand gene running off the right edge of the sequence.
+        let forward_right = Gene {
+            coordinates: GeneCoordinates {
+                begin: 500,
+                end: 1000,
+                strand: Strand::Forward,
+                ..Default::default()
+            },
+            annotation: GeneAnnotation {
+                is_partial_right: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            first_location(&gbk_for(forward_right, 1000)),
+            "     CDS             500..>1000"
+        );
+
+        // Reverse-strand gene running off the left edge of the sequence.
         let reverse_left = Gene {
             coordinates: GeneCoordinates {
                 begin: 1,

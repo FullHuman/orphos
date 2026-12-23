@@ -15,6 +15,9 @@ fn confidence_to_bed_score(confidence: f64) -> i32 {
 /// Write results in BED6 format.
 ///
 /// Columns: chrom, chromStart, chromEnd, name, score, strand
+///
+/// Gene coordinates are 1-based and inclusive; BED intervals start at a 0-based
+/// position and exclude their end, so only the start changes.
 pub fn write_bed_format<W: Write>(
     writer: &mut W,
     results: &OrphosResults,
@@ -36,8 +39,8 @@ pub fn write_bed_format<W: Write>(
 
         let mut record = bed::Record::new();
         record.set_chrom(&results.sequence_info.header);
-        record.set_start(gene.coordinates.begin as u64);
-        record.set_end((gene.coordinates.end + 1) as u64);
+        record.set_start(gene.coordinates.begin.saturating_sub(1) as u64);
+        record.set_end(gene.coordinates.end as u64);
         record.set_name(&name);
         record.set_score(&confidence_to_bed_score(gene.score.confidence).to_string());
         record.set_strand(strand);
@@ -79,8 +82,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 99,
-                end: 299,
+                begin: 100,
+                end: 300,
                 strand: Strand::Forward,
                 ..Default::default()
             },
@@ -112,8 +115,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 10,
-                end: 50,
+                begin: 11,
+                end: 51,
                 strand: Strand::Reverse,
                 ..Default::default()
             },
@@ -138,8 +141,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 0,
-                end: 0,
+                begin: 1,
+                end: 1,
                 strand: Strand::Unknown,
                 ..Default::default()
             },
