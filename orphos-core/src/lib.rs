@@ -96,6 +96,7 @@
 
 pub mod algorithms;
 pub mod bitmap;
+mod circular;
 pub mod config;
 pub mod constants;
 pub mod engine;

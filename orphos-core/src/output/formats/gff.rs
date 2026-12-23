@@ -77,28 +77,40 @@ pub fn write_gff_sequence<W: Write>(
             .unwrap_or(gene.score.coding_score + gene.score.start_score);
 
         if gene.coordinates.begin > gene.coordinates.end {
-            // Wrapped circular gene: emit two valid GFF3 CDS segments.
+            // Wrapped circular gene: emit two valid GFF3 CDS segments. The
+            // one the gene begins in is in phase; in the other one, the
+            // first bases may belong to a codon that begins before it.
+            let phase_after = |length: usize| (3 - length % 3) % 3;
+            let (left_phase, right_phase) = match gene.coordinates.strand {
+                Strand::Reverse => (phase_after(gene.coordinates.end), 0),
+                _ => (
+                    0,
+                    phase_after(results.sequence_info.length + 1 - gene.coordinates.begin),
+                ),
+            };
             writeln!(
                 writer,
-                "{}\tOrphos_v{}\tCDS\t{}\t{}\t{:.1}\t{}\t0\t{};{};circular_wrap=1;part=1/2;",
+                "{}\tOrphos_v{}\tCDS\t{}\t{}\t{:.1}\t{}\t{}\t{};{};circular_wrap=1;part=1/2;",
                 results.sequence_info.header,
                 VERSION,
                 gene.coordinates.begin,
                 results.sequence_info.length,
                 column6_score,
                 strand_char,
+                left_phase,
                 gene.annotation,
                 gene.score
             )?;
             writeln!(
                 writer,
-                "{}\tOrphos_v{}\tCDS\t{}\t{}\t{:.1}\t{}\t0\t{};{};circular_wrap=1;part=2/2;",
+                "{}\tOrphos_v{}\tCDS\t{}\t{}\t{:.1}\t{}\t{}\t{};{};circular_wrap=1;part=2/2;",
                 results.sequence_info.header,
                 VERSION,
                 1,
                 gene.coordinates.end,
                 column6_score,
                 strand_char,
+                right_phase,
                 gene.annotation,
                 gene.score
             )?;
@@ -320,6 +332,42 @@ mod tests {
         assert!(gff_output.contains("# Sequence Data:"));
         assert!(gff_output.contains("# Model Data:"));
         assert!(!gff_output.contains("\tCDS\t"));
+    }
+
+    /// The phase is the number of bases before the first whole codon of the
+    /// segment, read in the direction of the gene.
+    #[test]
+    fn test_gff_wrapped_gene_segments_have_their_phase() {
+        // 300 bases, 101 of them before the origin and 199 after it.
+        for (strand, left_phase, right_phase) in [(Strand::Forward, 0, 1), (Strand::Reverse, 2, 0)]
+        {
+            let mut results = create_test_results();
+            results.sequence_info.length = 1000;
+            results.genes = vec![Gene {
+                coordinates: GeneCoordinates {
+                    begin: 900,
+                    end: 199,
+                    strand,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }];
+
+            let mut output = Vec::new();
+            write_gff_format(&mut output, &results).unwrap();
+            let gff_output = String::from_utf8(output).unwrap();
+
+            let phases: Vec<&str> = gff_output
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| line.split('\t').nth(7).unwrap())
+                .collect();
+            assert_eq!(
+                phases,
+                [left_phase.to_string(), right_phase.to_string()],
+                "{strand:?}"
+            );
+        }
     }
 
     #[test]

@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 use orphos_core::config::{OrphosConfig, OutputFormat};
 
 let config = OrphosConfig {
-    closed_ends: true,           // Complete genome (circular)
+    closed_ends: true,           // Complete linear sequence; `circular` for a circular one
     mask_n_runs: true,           // Mask stretches of N's
     output_format: OutputFormat::Gff,
     num_threads: Some(4),        // Use 4 threads

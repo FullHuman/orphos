@@ -33,6 +33,8 @@ pub struct ScoringContext<'a> {
     pub closed: bool,
     /// Whether this is metagenomic mode
     pub is_meta: bool,
+    /// Length of the contig, for the penalties on genes of short ones
+    pub contig_length: usize,
     /// Cached upstream composition scan indices (for performance)
     pub upstream_scan_indices: Vec<usize>,
 }
@@ -55,6 +57,7 @@ impl<'a> ScoringContext<'a> {
             training,
             closed,
             is_meta,
+            contig_length: encoded_sequence.sequence_length,
             upstream_scan_indices,
         }
     }
@@ -114,7 +117,7 @@ impl NodeCache {
         };
 
         let needs_metagenomic_penalty = context.is_meta
-            && context.encoded_sequence.sequence_length < METAGENOMIC_LENGTH_THRESHOLD
+            && context.contig_length < METAGENOMIC_LENGTH_THRESHOLD
             && (node.scores.coding_score < CODING_SCORE_THRESHOLD
                 || gene_length < MIN_META_GENE_LENGTH);
 
@@ -400,8 +403,7 @@ fn apply_penalties_and_bonuses(
     // Apply metagenomic penalties using cached calculation
     // (`cscore -= META_PEN*dmax(0, (3000-slen)/2700.0)`)
     if cache.needs_metagenomic_penalty && edge_gene == 0 {
-        let shortfall = (METAGENOMIC_LENGTH_THRESHOLD as f64
-            - context.encoded_sequence.sequence_length as f64)
+        let shortfall = (METAGENOMIC_LENGTH_THRESHOLD as f64 - context.contig_length as f64)
             / METAGENOMIC_PENALTY_DIVISOR;
         node.scores.coding_score =
             (-METAGENOMIC_PENALTY).mul_add(shortfall.max(0.0), node.scores.coding_score);
@@ -414,22 +416,18 @@ fn apply_penalties_and_bonuses(
     // Penalize negative coding scores
     if node.scores.coding_score < 0.0 {
         if edge_gene > 0 && !node.position.is_edge {
-            if !context.is_meta
-                || context.encoded_sequence.sequence_length > METAGENOMIC_MIN_LENGTH_FACTOR
-            {
+            if !context.is_meta || context.contig_length > METAGENOMIC_MIN_LENGTH_FACTOR {
                 node.scores.start_score -= params.start_weight_factor;
             } else {
                 // C: nod[i].sscore -= (10.31 - 0.004*slen);
-                let penalty =
-                    (-0.004_f64).mul_add(context.encoded_sequence.sequence_length as f64, 10.31);
+                let penalty = (-0.004_f64).mul_add(context.contig_length as f64, 10.31);
                 node.scores.start_score -= penalty;
             }
         } else if context.is_meta
-            && context.encoded_sequence.sequence_length < METAGENOMIC_LENGTH_THRESHOLD
+            && context.contig_length < METAGENOMIC_LENGTH_THRESHOLD
             && node.position.is_edge
         {
-            let min_meta_length =
-                calculate_min_metagenomic_length(context.encoded_sequence.sequence_length);
+            let min_meta_length = calculate_min_metagenomic_length(context.contig_length);
             if cache.gene_length as f64 >= min_meta_length {
                 if node.scores.coding_score >= 0.0 {
                     node.scores.coding_score = -1.0;
@@ -479,6 +477,9 @@ pub(crate) struct Given<'a> {
     ///
     /// [`motif_sites`]: crate::node::motifs::motif_sites
     pub motif_sites: Option<&'a [MotifSite]>,
+    /// The length of the contig, if the sequence is not the contig itself but
+    /// one made from it: a circular one with a part of it repeated.
+    pub contig_length: Option<usize>,
 }
 
 /// Score nodes for gene finding
@@ -542,7 +543,10 @@ pub(crate) fn score_nodes_given(
     }
 
     // Create context structs to reduce parameter passing
-    let context = ScoringContext::new(encoded_sequence, training, closed, is_meta);
+    let mut context = ScoringContext::new(encoded_sequence, training, closed, is_meta);
+    if let Some(contig_length) = given.contig_length {
+        context.contig_length = contig_length;
+    }
     let params = ScoringParams::from_training(training);
 
     if !given.orf_gc {
@@ -789,9 +793,8 @@ fn strand_coding_scores(
 ///
 /// Prodigal walks the reverse strand from the per-frame positions the
 /// forward strand's walk left behind. Only a reverse start node that no
-/// reverse stop of its frame precedes sees them (a gene wrapping around a
-/// circular sequence); when there is one, the strands are scored one after
-/// the other, as before.
+/// reverse stop of its frame precedes sees them, which `add_nodes` does not
+/// create; when there is one, the strands are scored one after the other.
 fn score_strands(
     encoded_sequence: &[u8],
     reverse_complement_encoded_sequence: &[u8],
