@@ -4,7 +4,9 @@ use bio::bio_types::strand::Strand;
 
 use crate::{OrphosError, results::OrphosResults};
 
-/// Write results in SCO format (simple coordinate output)
+/// Write results in SCO format (simple coordinate output).
+///
+/// Coordinates are 1-based and inclusive, as in the GFF output.
 pub fn write_sco_format<W: Write>(
     writer: &mut W,
     results: &OrphosResults,
@@ -24,10 +26,7 @@ pub fn write_sco_format<W: Write>(
         writeln!(
             writer,
             "{}\t{}\t{}\t{:.2}",
-            gene.coordinates.begin + 1,
-            gene.coordinates.end + 1,
-            strand_num,
-            gene.score.confidence
+            gene.coordinates.begin, gene.coordinates.end, strand_num, gene.score.confidence
         )?;
     }
     Ok(())
@@ -66,8 +65,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 99,
-                end: 299,
+                begin: 100,
+                end: 300,
                 strand: Strand::Forward,
                 ..Default::default()
             },
@@ -92,8 +91,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 199,
-                end: 399,
+                begin: 200,
+                end: 400,
                 strand: Strand::Reverse,
                 ..Default::default()
             },
@@ -118,8 +117,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 299,
-                end: 599,
+                begin: 300,
+                end: 600,
                 strand: Strand::Unknown,
                 ..Default::default()
             },
@@ -145,8 +144,8 @@ mod tests {
         let genes = vec![
             Gene {
                 coordinates: GeneCoordinates {
-                    begin: 99,
-                    end: 299,
+                    begin: 100,
+                    end: 300,
                     strand: Strand::Forward,
                     ..Default::default()
                 },
@@ -158,8 +157,8 @@ mod tests {
             },
             Gene {
                 coordinates: GeneCoordinates {
-                    begin: 399,
-                    end: 599,
+                    begin: 400,
+                    end: 600,
                     strand: Strand::Reverse,
                     ..Default::default()
                 },
@@ -171,8 +170,8 @@ mod tests {
             },
             Gene {
                 coordinates: GeneCoordinates {
-                    begin: 699,
-                    end: 899,
+                    begin: 700,
+                    end: 900,
                     strand: Strand::Unknown,
                     ..Default::default()
                 },
@@ -211,8 +210,8 @@ mod tests {
 
         let gene = Gene {
             coordinates: GeneCoordinates {
-                begin: 0,
-                end: 100,
+                begin: 1,
+                end: 101,
                 strand: Strand::Forward,
                 ..Default::default()
             },
