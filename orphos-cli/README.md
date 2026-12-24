@@ -59,8 +59,8 @@ orphos -i genome.fasta -f gff -o genes.gff
 # Metagenomic mode for short contigs
 orphos -i metagenome.fasta -p meta -o genes.gff
 
-# Complete circular genome (closed ends)
-orphos -i plasmid.fasta -c -o plasmid.gbk
+# Complete circular genome or plasmid
+orphos -i plasmid.fasta -r -o plasmid.gbk
 ```
 
 ### Reading from stdin/stdout
@@ -99,7 +99,7 @@ cat genome.fasta | orphos > genes.gbk
 |--------|-------|------|---------|-------------|
 | Mode | `-p` | `--mode` | `single` | Analysis mode: `single` or `meta` |
 | Closed ends | `-c` | `--closed` | false | No genes off edges (for complete genomes) |
-| Circular topology | `-r` | `--circular` | false | Enable wraparound genes across sequence breakpoint |
+| Circular topology | `-r` | `--circular` | false | Circular sequences: find genes across the origin, none off the edges |
 | Mask N's | `-m` | `--mask` | false | Mask runs of N's |
 | Translation table | `-g` | `--translation-table` | auto | Translation table (1-25) |
 | Training file | `-t` | `--training` | - | Use pre-trained parameters |
@@ -191,13 +191,20 @@ orphos -i metagenome_contigs.fasta -p meta -o genes.gff
 
 ### Complete Circular Genome
 
-For complete circular genomes (chromosomes, plasmids), use the `-r` flag to detect genes that span the sequence breakpoint:
+For complete circular genomes (chromosomes, plasmids), use the `-r` flag to find the genes that span the origin, where the sequence ends and begins again:
 
 ```bash
 orphos -i circular_plasmid.fasta -r -o plasmid.gbk
 ```
 
-In circular mode, wrapped genes are emitted in `gbk` and `gff` outputs. For `bed`, `sco`, and `gca`, wrapped genes are skipped.
+The genes do not depend on where in the circle the sequence begins, and none is reported as partial. Every sequence of the input is taken to be a complete circle, so do not use `-r` on contigs or draft assemblies.
+
+Genes are listed in the order of their first base. The output formats write a gene across the origin as follows:
+
+- `gbk` writes its location in two parts: `join(4900..5000,1..250)`, or `complement(join(4900..5000,1..250))` on the reverse strand.
+- `gff` writes two lines with the same `ID`, marked `circular_wrap=1;part=1/2` and `part=2/2`.
+- The FASTA files of `-a` and `-d` have its whole sequence. In the header, its start is greater than its end.
+- `bed`, `sco` and `gca` cannot express such a gene and leave it out.
 
 ### Custom Translation Table
 

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Circular mode (`-r/--circular`) finds the genes across the origin of the
+  sequence. It almost never reported them, and the few it did could be out of
+  frame. The genes no longer depend on where in the circle the sequence
+  begins: a genome rotated to begin elsewhere has the same genes, with the same
+  scores.
+- Circular mode no longer panics on some genomes with a gene next to the
+  origin, no longer misses complete genes that begin at the first base or end
+  at the last one, and no longer marks genes there as partial.
+- GFF output gives the two parts of a gene across the origin their phase; the
+  phase of both was always 0.
+
+### Changed
+
+- The nodes that `node::add_nodes` creates for a circular sequence are those
+  of a sequence with closed ends. The genes across the origin are found by
+  `OrphosAnalyzer`, not from these nodes.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

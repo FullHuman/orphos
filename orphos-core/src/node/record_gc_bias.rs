@@ -27,9 +27,9 @@ where
     // The strands walk the frame plot in opposite directions, each on its
     // own thread. Prodigal walks the reverse strand from the counts and
     // positions the forward strand's walk left behind; only a reverse start
-    // node that no reverse stop of its frame precedes sees them (a gene
-    // wrapping around a circular sequence), and when there is one the
-    // strands are walked one after the other, as before.
+    // node that no reverse stop of its frame precedes sees them, which
+    // `add_nodes` does not create, and when there is one the strands are
+    // walked one after the other.
     let (mut forward, mut reverse) = split_by_strand(nodes);
     let mut frame_counts = [[0i32; 3]; 3];
     let mut last_position = [0; 3];

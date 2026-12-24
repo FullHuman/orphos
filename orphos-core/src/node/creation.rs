@@ -22,24 +22,17 @@ struct StrandProcessingContext {
     minimum_distances: ReadingFrameArray<usize>,
     sequence_length: usize,
     closed: bool,
-    circular: bool,
 }
 
 impl StrandProcessingContext {
     /// Create a new processing context with initialized arrays
-    fn new(
-        sequence_length: usize,
-        sequence_length_mod: usize,
-        closed: bool,
-        circular: bool,
-    ) -> Self {
+    fn new(sequence_length: usize, sequence_length_mod: usize, closed: bool) -> Self {
         let mut context = Self {
             last_stop_positions: ReadingFrameArray::default(),
             has_start_codon: ReadingFrameArray::default(),
             minimum_distances: ReadingFrameArray::default(),
             sequence_length,
             closed,
-            circular,
         };
 
         context.initialize_arrays(sequence_length_mod);
@@ -69,31 +62,6 @@ impl StrandProcessingContext {
             }
         }
     }
-
-    fn seed_circular_stops(&mut self, encoded_sequence: &[u8], training: &Training) {
-        if !self.circular || self.sequence_length < CODON_LENGTH {
-            return;
-        }
-
-        let mut first_stop_per_frame: [Option<usize>; READING_FRAMES] = [None; READING_FRAMES];
-        let scanning_start_position = self.sequence_length - CODON_LENGTH;
-
-        for position_index in 0..=scanning_start_position {
-            if is_stop(encoded_sequence, position_index, training) {
-                let frame = position_index % READING_FRAMES;
-                if first_stop_per_frame[frame].is_none() {
-                    first_stop_per_frame[frame] = Some(position_index);
-                }
-            }
-        }
-
-        for (frame, first_stop) in first_stop_per_frame.iter().enumerate() {
-            if let Some(stop_position) = first_stop {
-                self.last_stop_positions[frame] = *stop_position;
-                self.minimum_distances[frame] = MINIMUM_GENE_LENGTH;
-            }
-        }
-    }
 }
 
 /// Classification of every 6-bit codon code for one translation table.
@@ -101,13 +69,13 @@ impl StrandProcessingContext {
 /// The tables are derived from [`is_stop`] and [`check_start_codon`] on each of
 /// the 64 possible codons, so the strand scans classify codons exactly like
 /// the per-position checks while reading every base only once.
-struct CodonTables {
-    is_stop: [bool; 64],
-    start_type: [Option<CodonType>; 64],
+pub(crate) struct CodonTables {
+    pub(crate) is_stop: [bool; 64],
+    pub(crate) start_type: [Option<CodonType>; 64],
 }
 
 impl CodonTables {
-    fn new(training: &Training) -> Self {
+    pub(crate) fn new(training: &Training) -> Self {
         let mut tables = Self {
             is_stop: [false; 64],
             start_type: [None; 64],
@@ -231,8 +199,11 @@ const POSITIONS_PER_BYTE: usize = 4;
 /// # Arguments
 /// * `encoded_sequence` - The complete encoded sequence data
 /// * `nodes` - Vector to store the created nodes
-/// * `closed` - Whether to treat sequence as circular/closed
-/// * `circular` - Whether to treat sequence topology as circular for wraparound genes
+/// * `closed` - Whether no gene may run off the ends of the sequence
+/// * `circular` - Whether the sequence is circular. It then has no ends for a
+///   gene to run off, as with `closed`. The genes across its origin have no
+///   nodes here: `OrphosAnalyzer` finds them by cutting the sequence open where
+///   no gene can be
 /// * `training` - Training data for scoring parameters
 ///
 /// # Returns
@@ -244,7 +215,7 @@ pub fn add_nodes(
     circular: bool,
     training: &Training,
 ) -> Result<usize, OrphosError> {
-    let (forward, reverse) = strand_node_positions(encoded_sequence, closed, circular, training);
+    let (forward, reverse) = strand_node_positions(encoded_sequence, closed || circular, training);
 
     nodes.clear();
     nodes.reserve(forward.len() + reverse.len());
@@ -264,11 +235,9 @@ pub(crate) fn add_sorted_nodes(
     encoded_sequence: &EncodedSequence,
     nodes: &mut Vec<Node>,
     closed: bool,
-    circular: bool,
     training: &Training,
 ) -> Result<usize, OrphosError> {
-    let (mut forward, mut reverse) =
-        strand_node_positions(encoded_sequence, closed, circular, training);
+    let (mut forward, mut reverse) = strand_node_positions(encoded_sequence, closed, training);
 
     // `sort_nodes_by_position` orders by position, then strand (forward
     // first), then creation order. Sorting each strand's positions stably
@@ -335,7 +304,6 @@ fn sort_strand_positions(positions: &mut [NodePosition], strand: Strand) {
 fn strand_node_positions(
     encoded_sequence: &EncodedSequence,
     closed: bool,
-    circular: bool,
     training: &Training,
 ) -> (Vec<NodePosition>, Vec<NodePosition>) {
     let sequence_length = encoded_sequence.sequence_length;
@@ -350,8 +318,7 @@ fn strand_node_positions(
     let create_forward_nodes = || {
         let mut nodes = Vec::with_capacity(capacity);
         let mut context =
-            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed, circular);
-        context.seed_circular_stops(&encoded_sequence.forward_sequence, training);
+            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed);
         process_forward_strand(
             &encoded_sequence.forward_sequence,
             &mut nodes,
@@ -372,8 +339,7 @@ fn strand_node_positions(
     let create_reverse_nodes = || {
         let mut nodes = Vec::with_capacity(capacity);
         let mut context =
-            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed, circular);
-        context.seed_circular_stops(&encoded_sequence.reverse_complement_sequence, training);
+            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed);
         process_reverse_strand(
             &encoded_sequence.reverse_complement_sequence,
             &mut nodes,
@@ -504,8 +470,6 @@ fn process_forward_position(
                     position_index,
                     context.last_stop_positions[reading_frame_index],
                     context.minimum_distances[reading_frame_index],
-                    context.sequence_length,
-                    context.circular,
                     masks,
                 )
             });
@@ -521,7 +485,7 @@ fn process_forward_position(
             } else if is_edge_gene(
                 position_index,
                 context.last_stop_positions[reading_frame_index],
-                context.closed || context.circular,
+                context.closed,
                 masks,
             ) {
                 let node = create_edge_node(
@@ -632,7 +596,6 @@ fn process_reverse_position(
                     context.last_stop_positions[reading_frame_index],
                     context.minimum_distances[reading_frame_index],
                     context.sequence_length,
-                    context.circular,
                     masks,
                 )
             });
@@ -650,7 +613,7 @@ fn process_reverse_position(
                 position_index,
                 context.last_stop_positions[reading_frame_index],
                 context.sequence_length,
-                context.closed || context.circular,
+                context.closed,
                 masks,
             ) {
                 let node = create_reverse_edge_node(
@@ -674,10 +637,6 @@ fn handle_remaining_starts(
     strand: Strand,
     training: &Training,
 ) {
-    if context.circular {
-        return;
-    }
-
     for i in 0..READING_FRAMES {
         if context.has_start_codon[i % READING_FRAMES] {
             let (position_index, stop_value, is_edge) = match strand {
@@ -882,10 +841,8 @@ mod tests {
         let sequence_length = 100;
         let sequence_length_mod = 1;
         let closed = false;
-        let circular = false;
 
-        let context =
-            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed, circular);
+        let context = StrandProcessingContext::new(sequence_length, sequence_length_mod, closed);
 
         // Check that arrays were properly initialized
         assert_eq!(context.has_start_codon, [false; READING_FRAMES]);
@@ -903,10 +860,8 @@ mod tests {
         let sequence_length = 10;
         let sequence_length_mod = 0;
         let closed = true;
-        let circular = false;
 
-        let context =
-            StrandProcessingContext::new(sequence_length, sequence_length_mod, closed, circular);
+        let context = StrandProcessingContext::new(sequence_length, sequence_length_mod, closed);
 
         // Check that arrays were properly initialized
         assert_eq!(context.has_start_codon, [false; READING_FRAMES]);
@@ -998,7 +953,7 @@ mod tests {
         let training = create_test_training();
 
         // Create a context with some start codons detected
-        let mut context = StrandProcessingContext::new(sequence.len(), 0, false, false);
+        let mut context = StrandProcessingContext::new(sequence.len(), 0, false);
         context.last_stop_positions = [0, READING_FRAMES, 6];
         context.has_start_codon = [true, false, true];
 
@@ -1023,7 +978,7 @@ mod tests {
         let training = create_test_training();
 
         // Create a context with some start codons detected
-        let mut context = StrandProcessingContext::new(sequence.len(), 0, false, false);
+        let mut context = StrandProcessingContext::new(sequence.len(), 0, false);
         context.last_stop_positions = [0, READING_FRAMES, 6];
         context.has_start_codon = [false, true, false];
 
@@ -1047,7 +1002,7 @@ mod tests {
         let training = create_test_training();
 
         // Create a context with no start codons detected
-        let mut context = StrandProcessingContext::new(sequence.len(), 0, false, false);
+        let mut context = StrandProcessingContext::new(sequence.len(), 0, false);
         context.last_stop_positions = [0, READING_FRAMES, 6];
         context.has_start_codon = [false, false, false];
 
@@ -1087,7 +1042,6 @@ mod tests {
     fn positions_scanning_every_base(
         encoded_sequence: &EncodedSequence,
         closed: bool,
-        circular: bool,
         training: &Training,
     ) -> (Vec<NodePosition>, Vec<NodePosition>) {
         let sequence_length = encoded_sequence.sequence_length;
@@ -1101,9 +1055,7 @@ mod tests {
                 sequence_length,
                 sequence_length % READING_FRAMES,
                 closed,
-                circular,
             );
-            context.seed_circular_stops(strand_sequence, training);
             if sequence_length >= CODON_LENGTH {
                 for position in (0..=sequence_length - CODON_LENGTH).rev() {
                     let is_stop_codon = is_stop(strand_sequence, position, training);
@@ -1156,15 +1108,14 @@ mod tests {
                         translation_table,
                         ..create_test_training()
                     };
-                    for (closed, circular) in [(false, false), (true, false), (false, true)] {
-                        let expected =
-                            positions_scanning_every_base(&encoded, closed, circular, &training);
-                        let actual = strand_node_positions(&encoded, closed, circular, &training);
+                    for closed in [false, true] {
+                        let expected = positions_scanning_every_base(&encoded, closed, &training);
+                        let actual = strand_node_positions(&encoded, closed, &training);
                         assert_eq!(
                             format!("{expected:?}"),
                             format!("{actual:?}"),
                             "seed {seed}, mask {mask}, table {translation_table}, \
-                             closed {closed}, circular {circular}"
+                             closed {closed}"
                         );
                         compared += expected.0.len() + expected.1.len();
                     }
@@ -1182,23 +1133,22 @@ mod tests {
             let sequence = pseudo_random_sequence(seed, length);
             let encoded = EncodedSequence::with_masking(&sequence);
             let training = create_test_training();
-            for (closed, circular) in [(false, false), (true, false), (false, true)] {
+            for closed in [false, true] {
                 let mut expected = Vec::new();
-                add_nodes(&encoded, &mut expected, closed, circular, &training).unwrap();
+                add_nodes(&encoded, &mut expected, closed, false, &training).unwrap();
                 sort_nodes_by_position(&mut expected);
 
                 // The vector is reused, as between the models of the
                 // metagenomic mode.
                 let mut actual = vec![Node::default(); 7];
-                let count =
-                    add_sorted_nodes(&encoded, &mut actual, closed, circular, &training).unwrap();
+                let count = add_sorted_nodes(&encoded, &mut actual, closed, &training).unwrap();
 
                 assert_eq!(count, expected.len());
                 assert!(count > 100, "only {count} nodes");
                 assert_eq!(
                     format!("{expected:?}"),
                     format!("{actual:?}"),
-                    "seed {seed}, closed {closed}, circular {circular}"
+                    "seed {seed}, closed {closed}"
                 );
             }
         }
@@ -1231,43 +1181,18 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    /// A circular sequence has no ends for a gene to run off.
     #[test]
-    fn test_add_nodes_circular_detects_wrapped_forward_start() {
-        // Build a sequence with a wrapped forward ORF that clears minimum gene length.
-        let mut sequence = vec![b'C'; 150];
-        sequence[20..23].copy_from_slice(b"TAA");
-        sequence[80..83].copy_from_slice(b"ATG");
-
-        let encoded_sequence = create_test_encoded_sequence(&sequence);
+    fn test_add_nodes_circular_has_closed_ends() {
+        let encoded = create_test_encoded_sequence(&pseudo_random_sequence(21, 3000));
         let training = create_test_training();
+        let nodes = |closed, circular| {
+            let mut nodes = Vec::new();
+            add_nodes(&encoded, &mut nodes, closed, circular, &training).unwrap();
+            format!("{nodes:?}")
+        };
 
-        let mut linear_nodes = Vec::new();
-        let _ = add_nodes(&encoded_sequence, &mut linear_nodes, true, false, &training).unwrap();
-
-        let mut circular_nodes = Vec::new();
-        let _ = add_nodes(
-            &encoded_sequence,
-            &mut circular_nodes,
-            false,
-            true,
-            &training,
-        )
-        .unwrap();
-
-        let has_wrapped_forward_start_linear = linear_nodes.iter().any(|n| {
-            n.position.strand == Strand::Forward
-                && n.position.codon_type != CodonType::Stop
-                && n.position.index == 80
-                && n.position.stop_value == 20
-        });
-        let has_wrapped_forward_start_circular = circular_nodes.iter().any(|n| {
-            n.position.strand == Strand::Forward
-                && n.position.codon_type != CodonType::Stop
-                && n.position.index == 80
-                && n.position.stop_value == 20
-        });
-
-        assert!(!has_wrapped_forward_start_linear);
-        assert!(has_wrapped_forward_start_circular);
+        assert_eq!(nodes(false, true), nodes(true, false));
+        assert_ne!(nodes(false, true), nodes(false, false));
     }
 }

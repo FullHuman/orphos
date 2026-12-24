@@ -7,7 +7,9 @@ use crate::algorithms::dynamic_programming::eliminate_bad_genes;
 use crate::algorithms::dynamic_programming::predict_genes;
 use crate::algorithms::dynamic_programming::{DpWorkspace, predict_genes_in};
 use crate::algorithms::gene_finding::GeneBuilder;
+use crate::circular;
 use crate::config::OrphosConfig;
+use crate::constants::CODON_LENGTH;
 use crate::constants::DEFAULT_TRANSLATION_TABLE;
 use crate::constants::MIN_SEQUENCE_LENGTH;
 use crate::metagenomic::bins;
@@ -271,8 +273,7 @@ impl UntrainedOrphos {
                 add_sorted_nodes(
                     encoded_sequence,
                     &mut nodes,
-                    self.config.closed_ends,
-                    self.config.circular,
+                    self.config.has_no_edges(),
                     &training,
                 )
             },
@@ -283,7 +284,8 @@ impl UntrainedOrphos {
         if !self.config.quiet {
             eprintln!(
                 "Located {} potential start/stop nodes, closed {}",
-                num_nodes, self.config.closed_ends
+                num_nodes,
+                self.config.has_no_edges()
             );
         }
 
@@ -419,6 +421,36 @@ impl TrainedOrphos {
         self.training.as_ref()
     }
 
+    /// Creates the nodes to find genes on, sorted by position.
+    ///
+    /// Where the sequence goes around a circular one more than once,
+    /// `contig_length` is less than its length. A reading frame without a stop
+    /// codon can then be longer than the circle, but a gene cannot, so such a
+    /// gene can only begin at a later start codon.
+    fn create_nodes(
+        &self,
+        encoded_sequence: &EncodedSequence,
+        nodes: &mut Vec<Node>,
+        contig_length: usize,
+        training: &Training,
+    ) -> Result<(), OrphosError> {
+        add_sorted_nodes(
+            encoded_sequence,
+            nodes,
+            self.config.has_no_edges(),
+            training,
+        )?;
+        if contig_length < encoded_sequence.sequence_length {
+            nodes.retain(|node| {
+                let position = &node.position;
+                position.codon_type == CodonType::Stop
+                    || position.stop_value.abs_diff(position.index as isize) + CODON_LENGTH
+                        <= contig_length
+            });
+        }
+        Ok(())
+    }
+
     /// Finds genes in a single genome sequence using the trained model.
     ///
     /// Uses dynamic programming to find the optimal set of non-overlapping genes
@@ -472,6 +504,7 @@ impl TrainedOrphos {
     fn find_genes_single(
         &self,
         encoded_sequence: &EncodedSequence,
+        contig_length: usize,
         sequence_number: usize,
     ) -> Result<Vec<Gene>, OrphosError> {
         let mut nodes = Vec::new();
@@ -480,13 +513,7 @@ impl TrainedOrphos {
             .as_ref()
             .ok_or_else(|| OrphosError::InvalidSequence("Orphos is not trained".to_string()))?;
 
-        add_sorted_nodes(
-            encoded_sequence,
-            &mut nodes,
-            self.config.closed_ends,
-            self.config.circular,
-            training,
-        )?;
+        self.create_nodes(encoded_sequence, &mut nodes, contig_length, training)?;
 
         self.find_genes_single_in(encoded_sequence, &mut nodes, false, sequence_number)
     }
@@ -514,7 +541,7 @@ impl TrainedOrphos {
             encoded_sequence,
             nodes,
             training,
-            self.config.closed_ends,
+            self.config.has_no_edges(),
             false,
             Given {
                 coding_scores: has_coding_scores,
@@ -559,6 +586,7 @@ impl TrainedOrphos {
             encoded_sequence,
             node_motif_sites,
             best_so_far,
+            contig_length,
             sequence_number,
         } = *sequence;
         let preset_training = get_preset_training_ref(preset).unwrap();
@@ -567,13 +595,14 @@ impl TrainedOrphos {
             encoded_sequence,
             nodes,
             preset_training,
-            self.config.closed_ends,
+            self.config.has_no_edges(),
             true,
             Given {
                 orf_gc: true,
                 rbs_lookup: preset_rbs_lookup(preset),
                 length_factors: preset_length_factors(preset),
                 motif_sites: node_motif_sites,
+                contig_length: Some(contig_length),
                 ..Given::default()
             },
         )?;
@@ -618,6 +647,7 @@ impl TrainedOrphos {
     fn find_genes_meta(
         &self,
         encoded_sequence: &EncodedSequence,
+        contig_length: usize,
         sequence_number: usize,
     ) -> Result<(Vec<Gene>, usize), OrphosError> {
         if !self.config.quiet {
@@ -664,11 +694,10 @@ impl TrainedOrphos {
             let Some((&first, rest)) = in_gc_range.split_first() else {
                 continue;
             };
-            add_sorted_nodes(
+            self.create_nodes(
                 encoded_sequence,
                 &mut nodes,
-                self.config.closed_ends,
-                self.config.circular,
+                contig_length,
                 get_preset_training_ref(first).unwrap(),
             )?;
 
@@ -696,6 +725,7 @@ impl TrainedOrphos {
                 encoded_sequence,
                 node_motif_sites: node_motif_sites.as_deref(),
                 best_so_far: &best_so_far,
+                contig_length,
                 sequence_number,
             };
 
@@ -767,22 +797,17 @@ impl TrainedOrphos {
 
         nodes.clear();
         let best_training = get_preset_training_ref(max_phase).unwrap();
-        add_sorted_nodes(
-            encoded_sequence,
-            &mut nodes,
-            self.config.closed_ends,
-            self.config.circular,
-            best_training,
-        )?;
+        self.create_nodes(encoded_sequence, &mut nodes, contig_length, best_training)?;
         score_nodes_given(
             encoded_sequence,
             &mut nodes,
             best_training,
-            self.config.closed_ends,
+            self.config.has_no_edges(),
             true,
             Given {
                 rbs_lookup: preset_rbs_lookup(max_phase),
                 length_factors: preset_length_factors(max_phase),
+                contig_length: Some(contig_length),
                 ..Given::default()
             },
         )?;
@@ -804,6 +829,8 @@ struct PresetSequence<'a> {
     /// The best score any preset has reached so far. A preset whose score
     /// is below it cannot be the best, so its genes are not built.
     best_so_far: &'a Mutex<f64>,
+    /// Length of the contig, as [`Given::contig_length`].
+    contig_length: usize,
     /// Number of the sequence in its input, for the identifiers of its genes.
     sequence_number: usize,
 }
@@ -902,6 +929,57 @@ fn update_display_scores(genes: &mut [Gene], nodes: &[Node]) {
         {
             gene.display_score =
                 Some(start_node.scores.coding_score + start_node.scores.start_score);
+        }
+    }
+}
+
+/// What to find genes with.
+struct Model {
+    orphos: TrainedOrphos,
+    /// The nodes the model was trained on, if it was.
+    nodes: Option<Vec<Node>>,
+}
+
+/// The genes found in a sequence.
+struct FoundGenes {
+    genes: Vec<Gene>,
+    /// The preset model that found them, in metagenomic mode.
+    preset: Option<usize>,
+}
+
+/// The genes predicted in a sequence, and what they were predicted with.
+struct Prediction {
+    genes: Vec<Gene>,
+    training: Arc<Training>,
+    metagenomic_model: Option<String>,
+    gc_content: f64,
+}
+
+impl Prediction {
+    fn new(found: FoundGenes, mut model: Model, encoded_sequence: &EncodedSequence) -> Self {
+        let (training, metagenomic_model) = if let Some(preset) = found.preset {
+            let bin = &bins()[preset];
+            let training = get_preset_training_shared(preset).unwrap();
+            let description = format!(
+                "{}|{}|{}|{:.1}|{}|{}",
+                bin.id,
+                bin.name,
+                bin.domain,
+                bin.gc_percent,
+                training.translation_table,
+                if training.uses_shine_dalgarno { 1 } else { 0 }
+            );
+            (Arc::clone(training), Some(description))
+        } else {
+            // The model trained on this sequence is of no further use.
+            let training = model.orphos.training.take().unwrap_or_default();
+            (Arc::new(training), None)
+        };
+        Self {
+            genes: found.genes,
+            training,
+            metagenomic_model,
+            gc_content: encoded_sequence.gc_content,
         }
     }
 }
@@ -1197,68 +1275,142 @@ impl OrphosAnalyzer {
         sequence_number: usize,
     ) -> Result<OrphosResults, OrphosError> {
         let sequence_length = sequence.len();
-        let encoded_sequence = self.encode_sequence(sequence);
-
-        let mut untrained_orphos = UntrainedOrphos::with_config(self.config.clone())?;
-        // Training on a single genome creates and sorts its nodes and
-        // computes their raw coding scores; the gene prediction reuses both
-        // once the other scores are reset, instead of creating, sorting and
-        // scoring the same nodes again.
-        let (mut trained_orphos, mut trained_nodes) = if self.config.metagenomic {
-            (untrained_orphos.train_meta_genome(&encoded_sequence)?, None)
+        let prediction = if self.config.circular {
+            self.predict_circular(sequence, sequence_number)?
         } else {
-            let (trained, nodes) =
-                untrained_orphos.train_single_genome_keeping_nodes(&encoded_sequence)?;
-            (trained, Some(nodes))
-        };
-        let (genes, metagenomic_model, best_training) = if self.config.metagenomic {
-            let (genes, best_phase) =
-                trained_orphos.find_genes_meta(&encoded_sequence, sequence_number)?;
-            let bin = &bins()[best_phase];
-            let training = get_preset_training_ref(best_phase).unwrap();
-            let model_desc = format!(
-                "{}|{}|{}|{:.1}|{}|{}",
-                bin.id,
-                bin.name,
-                bin.domain,
-                bin.gc_percent,
-                training.translation_table,
-                if training.uses_shine_dalgarno { 1 } else { 0 }
-            );
-            let shared = get_preset_training_shared(best_phase).unwrap();
-            (genes, Some(model_desc), Arc::clone(shared))
-        } else {
-            let genes = match trained_nodes.as_mut() {
-                Some(nodes) => {
-                    reset_nodes_keeping_coding_scores(nodes);
-                    trained_orphos.find_genes_single_in(
-                        &encoded_sequence,
-                        nodes,
-                        true,
-                        sequence_number,
-                    )?
-                }
-                None => trained_orphos.find_genes_single(&encoded_sequence, sequence_number)?,
-            };
-            // The model trained on this sequence is of no further use here.
-            let training = trained_orphos.training.take().unwrap_or_default();
-            (genes, None, Arc::new(training))
+            self.predict_linear(sequence, sequence_number)?
         };
 
-        let num_genes = genes.len();
         Ok(OrphosResults {
-            genes,
-            training_used: best_training,
             sequence_info: SequenceInfo {
                 number: sequence_number,
                 length: sequence_length,
-                gc_content: encoded_sequence.gc_content,
-                num_genes,
+                gc_content: prediction.gc_content,
+                num_genes: prediction.genes.len(),
                 header,
                 description,
             },
-            metagenomic_model,
+            genes: prediction.genes,
+            training_used: prediction.training,
+            metagenomic_model: prediction.metagenomic_model,
         })
+    }
+
+    /// Predicts the genes of a circular sequence as those of linear ones.
+    fn predict_circular(
+        &self,
+        sequence: &[u8],
+        sequence_number: usize,
+    ) -> Result<Prediction, OrphosError> {
+        let length = sequence.len();
+        let cut = circular::cut_between_reading_frames(sequence, &self.translation_tables());
+        let circle = self.encode_sequence(&circular::cut_open(sequence, cut.position));
+        // Bases that the flanks repeat are not to count twice in the model.
+        let mut model = self.train(&circle)?;
+
+        let mut found = if cut.is_clean {
+            let nodes = model.nodes.take();
+            Self::find_genes(&model, nodes, &circle, length, sequence_number)?
+        } else {
+            // Near the cut, the genes are not those of the circle, so they
+            // are taken from a sequence that goes on past it.
+            let (flanked, flank) = circular::with_flanks(sequence, cut.position);
+            let mut flanked = self.encode_sequence(&flanked);
+            flanked.gc_content = circle.gc_content;
+            let mut found = Self::find_genes(&model, None, &flanked, length, sequence_number)?;
+            found.genes = circular::remove_flanks(&found.genes, flank, length);
+            found
+        };
+
+        circular::restore_origin(&mut found.genes, cut.position, length, sequence_number);
+        Ok(Prediction::new(found, model, &circle))
+    }
+
+    /// Predicts the genes of a linear sequence.
+    fn predict_linear(
+        &self,
+        sequence: &[u8],
+        sequence_number: usize,
+    ) -> Result<Prediction, OrphosError> {
+        let encoded_sequence = self.encode_sequence(sequence);
+        let mut model = self.train(&encoded_sequence)?;
+        let nodes = model.nodes.take();
+        let found = Self::find_genes(
+            &model,
+            nodes,
+            &encoded_sequence,
+            sequence.len(),
+            sequence_number,
+        )?;
+        Ok(Prediction::new(found, model, &encoded_sequence))
+    }
+
+    /// Trains a model on a sequence, unless the preset ones are used.
+    fn train(&self, encoded_sequence: &EncodedSequence) -> Result<Model, OrphosError> {
+        let mut untrained_orphos = UntrainedOrphos::with_config(self.config.clone())?;
+        let (orphos, nodes) = if self.config.metagenomic {
+            (untrained_orphos.train_meta_genome(encoded_sequence)?, None)
+        } else {
+            let (trained, nodes) =
+                untrained_orphos.train_single_genome_keeping_nodes(encoded_sequence)?;
+            (trained, Some(nodes))
+        };
+        Ok(Model { orphos, nodes })
+    }
+
+    /// Finds the genes of a linear sequence with `model`.
+    ///
+    /// Training on a single genome creates and sorts its nodes and computes
+    /// their raw coding scores. To find the genes of the sequence the model
+    /// was trained on, `trained_nodes` gives them: both are reused once the
+    /// other scores are reset, instead of creating, sorting and scoring the
+    /// same nodes again.
+    ///
+    /// `contig_length` is the length of the sequence, or that of the circular
+    /// sequence it was made from.
+    fn find_genes(
+        model: &Model,
+        trained_nodes: Option<Vec<Node>>,
+        encoded_sequence: &EncodedSequence,
+        contig_length: usize,
+        sequence_number: usize,
+    ) -> Result<FoundGenes, OrphosError> {
+        let orphos = &model.orphos;
+        let (genes, preset) = if orphos.config.metagenomic {
+            let (genes, preset) =
+                orphos.find_genes_meta(encoded_sequence, contig_length, sequence_number)?;
+            (genes, Some(preset))
+        } else if let Some(mut nodes) = trained_nodes {
+            reset_nodes_keeping_coding_scores(&mut nodes);
+            let genes =
+                orphos.find_genes_single_in(encoded_sequence, &mut nodes, true, sequence_number)?;
+            (genes, None)
+        } else {
+            let genes =
+                orphos.find_genes_single(encoded_sequence, contig_length, sequence_number)?;
+            (genes, None)
+        };
+        Ok(FoundGenes { genes, preset })
+    }
+
+    /// The translation tables that genes are predicted with, the most likely
+    /// one first.
+    fn translation_tables(&self) -> Vec<i32> {
+        if !self.config.metagenomic {
+            return vec![
+                self.config
+                    .translation_table
+                    .map_or(DEFAULT_TRANSLATION_TABLE, i32::from),
+            ];
+        }
+        let mut translation_tables = vec![DEFAULT_TRANSLATION_TABLE];
+        for preset in 0..bins().len() {
+            let translation_table = get_preset_training_ref(preset).unwrap().translation_table;
+            if !translation_tables.contains(&translation_table) {
+                translation_tables.push(translation_table);
+            }
+        }
+        translation_tables
     }
 
     /// Encodes a sequence to bitmap format for efficient processing.
@@ -1473,7 +1625,11 @@ mod tests {
         let test_seq = create_test_sequence();
         let test_encoded_sequence = create_encoded_sequence_for_test(&test_seq);
 
-        let result = trained.find_genes_single(&test_encoded_sequence, 1);
+        let result = trained.find_genes_single(
+            &test_encoded_sequence,
+            test_encoded_sequence.sequence_length,
+            1,
+        );
 
         assert!(result.is_ok());
         let _genes = result.unwrap();
@@ -1492,7 +1648,11 @@ mod tests {
         let test_seq = create_test_sequence();
         let test_encoded_sequence = create_encoded_sequence_for_test(&test_seq);
 
-        let result = orphos.find_genes_single(&test_encoded_sequence, 1);
+        let result = orphos.find_genes_single(
+            &test_encoded_sequence,
+            test_encoded_sequence.sequence_length,
+            1,
+        );
 
         assert!(result.is_err());
         if let Err(OrphosError::InvalidSequence(msg)) = result {
@@ -1722,9 +1882,9 @@ mod tests {
     fn test_prediction_on_training_nodes_matches_prediction_from_scratch() {
         let sequence = create_gene_rich_sequence(0x6A09_E667_F3BC_C908, 60_000);
 
-        for circular in [false, true] {
+        for closed_ends in [false, true] {
             let config = OrphosConfig {
-                circular,
+                closed_ends,
                 quiet: true,
                 ..OrphosConfig::default()
             };
@@ -1733,7 +1893,9 @@ mod tests {
                 .unwrap()
                 .train_single_genome_keeping_nodes(&encoded)
                 .unwrap();
-            let from_scratch = trained.find_genes_single(&encoded, 1).unwrap();
+            let from_scratch = trained
+                .find_genes_single(&encoded, encoded.sequence_length, 1)
+                .unwrap();
 
             let results = OrphosAnalyzer::new(config)
                 .analyze_sequence_bytes(&sequence, "genes".to_string(), None)
@@ -1743,8 +1905,366 @@ mod tests {
             assert_eq!(
                 format!("{from_scratch:?}"),
                 format!("{:?}", results.genes),
-                "circular {circular}"
+                "closed ends {closed_ends}"
             );
+        }
+    }
+
+    /// Strand, coordinates, protein length and scores of the genes that a
+    /// circular prediction finds in `sequence`, as if its record began at base
+    /// `origin` of the circle.
+    fn circular_genes(sequence: &[u8], origin: usize, metagenomic: bool) -> Vec<String> {
+        let length = sequence.len();
+        let results = OrphosAnalyzer::new(OrphosConfig {
+            circular: true,
+            metagenomic,
+            quiet: true,
+            ..OrphosConfig::default()
+        })
+        .analyze_sequence_bytes(sequence, "circle".to_string(), None)
+        .unwrap();
+
+        let mut genes: Vec<String> = Vec::new();
+        for (index, gene) in results.genes.iter().enumerate() {
+            let coordinates = &gene.coordinates;
+            assert!((1..=length).contains(&coordinates.begin));
+            assert!((1..=length).contains(&coordinates.end));
+            assert_eq!(gene.annotation.identifier, format!("1_{}", index + 1));
+            assert!(!gene.annotation.is_partial_left && !gene.annotation.is_partial_right);
+            let gene_length = (coordinates.end + length - coordinates.begin) % length + 1;
+            assert_eq!(gene_length % 3, 0, "{coordinates:?} is out of frame");
+            let on_circle = |position: usize| (position - 1 + origin) % length;
+            genes.push(format!(
+                "{} {} {} {:?} {:?}",
+                on_circle(coordinates.begin),
+                on_circle(coordinates.end),
+                coordinates.strand,
+                gene.score,
+                gene.display_score
+            ));
+        }
+        genes.sort();
+        genes
+    }
+
+    /// The genes of a circular sequence are the same ones wherever its record
+    /// begins, for lengths of every residue modulo 3.
+    #[test]
+    fn test_circular_prediction_does_not_depend_on_the_origin() {
+        let sequence = create_gene_rich_sequence(0x3C6E_F372_FE94_F82B, 30_000);
+        for metagenomic in [false, true] {
+            for length in [30_000, 30_001, 30_002] {
+                let sequence = &sequence[..length];
+                let expected = circular_genes(sequence, 0, metagenomic);
+                assert!(expected.len() > 20, "{} genes", expected.len());
+
+                for origin in [1, 2, 500, 7_777, 12_346, 20_003, length - 1] {
+                    let rotated = [&sequence[origin..], &sequence[..origin]].concat();
+                    assert_eq!(
+                        circular_genes(&rotated, origin, metagenomic),
+                        expected,
+                        "metagenomic {metagenomic}, length {length}, origin {origin}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Genes that overlap all around the circle leave no place to cut it open
+    /// at; each of them is found all the same.
+    #[test]
+    fn test_circular_prediction_of_genes_that_overlap_all_around() {
+        let mut random = crate::test_random::XorShift(0x510E_527F_ADE6_82D1);
+        // Every gene ends in ATGA, the first bases of the next one.
+        let mut sequence = Vec::new();
+        let mut begins = Vec::new();
+        for _ in 0..5 {
+            begins.push(sequence.len());
+            sequence.extend_from_slice(b"ATGAAA");
+            for _ in 0..200 {
+                let codon = [
+                    b"GCT", b"GAA", b"AAA", b"CTG", b"GGC", b"ACC", b"GTT", b"CGT",
+                ][(random.next() % 8) as usize];
+                sequence.extend_from_slice(codon);
+            }
+            sequence.extend_from_slice(b"GGAGGTAAA");
+            sequence.extend_from_slice(b"GC");
+        }
+        let length = sequence.len();
+        assert!(!circular::cut_between_reading_frames(&sequence, &[11, 4]).is_clean);
+
+        let expected = circular_genes(&sequence, 0, true);
+        for begin in begins {
+            // The stop codon is that of ATGA, one base into the next gene.
+            let stop = (begin + length / 5 + 3) % length;
+            assert!(
+                expected
+                    .iter()
+                    .any(|gene| gene.split(' ').nth(1) == Some(&stop.to_string())),
+                "no gene ends at {stop}: {expected:#?}"
+            );
+        }
+        for origin in [1, 300, 617, 1_500, length - 1] {
+            let rotated = [&sequence[origin..], &sequence[..origin]].concat();
+            assert_eq!(circular_genes(&rotated, origin, true), expected);
+        }
+    }
+
+    /// The genes of a circle are those of one turn of a sequence that goes
+    /// around it many times.
+    #[test]
+    fn test_circular_prediction_is_that_of_one_turn_of_many() {
+        let analyzer = OrphosAnalyzer::new(OrphosConfig {
+            circular: true,
+            metagenomic: true,
+            quiet: true,
+            ..OrphosConfig::default()
+        });
+        let describe = |genes: &[Gene]| -> Vec<String> {
+            genes
+                .iter()
+                .map(|gene| {
+                    let coordinates = &gene.coordinates;
+                    format!(
+                        "{}..{} {} {:?} {:?}",
+                        coordinates.begin,
+                        coordinates.end,
+                        coordinates.strand,
+                        gene.score,
+                        gene.annotation
+                    )
+                })
+                .collect()
+        };
+        let mut random = crate::test_random::XorShift(0x1F83_D9AB_FB41_BD6B);
+        let (mut compared, mut across_origin) = (0, 0);
+        for length in [700, 1_000, 1_500, 2_300, 2_900, 3_500, 5_000] {
+            for _ in 0..10 {
+                let mut sequence = create_gene_rich_sequence(random.next(), length);
+                sequence.truncate(length);
+                if circular::cut_between_reading_frames(&sequence, &[11, 4]).is_clean {
+                    continue;
+                }
+
+                let model = analyzer
+                    .train(&EncodedSequence::without_masking(&sequence))
+                    .unwrap();
+                let turns = EncodedSequence::without_masking(&sequence.repeat(7));
+                let mut expected =
+                    OrphosAnalyzer::find_genes(&model, None, &turns, length, 1).unwrap();
+                expected.genes = circular::remove_flanks(&expected.genes, 3 * length, length);
+                circular::restore_origin(&mut expected.genes, 0, length, 1);
+
+                let found = analyzer.predict_circular(&sequence, 1).unwrap();
+                // More turns can favor another of two models of about the
+                // same score.
+                let expected = Prediction::new(expected, model, &turns);
+                if found.metagenomic_model != expected.metagenomic_model {
+                    continue;
+                }
+                compared += 1;
+                assert_eq!(
+                    describe(&found.genes),
+                    describe(&expected.genes),
+                    "length {length}"
+                );
+                across_origin += found
+                    .genes
+                    .iter()
+                    .filter(|gene| gene.coordinates.begin > gene.coordinates.end)
+                    .count();
+            }
+        }
+        assert!(compared > 35, "only {compared} compared");
+        assert!(across_origin > 5, "only {across_origin} across the origin");
+    }
+
+    /// Short genes of short contigs have a lower score in metagenomic mode.
+    /// The circle counts for its own length, not for that of the sequence that
+    /// goes on past the cut.
+    #[test]
+    fn test_circular_prediction_of_short_genes_minds_the_length_of_the_circle() {
+        let predict = |sequence: &[u8], circular: bool| {
+            OrphosAnalyzer::new(OrphosConfig {
+                circular,
+                closed_ends: !circular,
+                metagenomic: true,
+                quiet: true,
+                ..OrphosConfig::default()
+            })
+            .analyze_sequence_bytes(sequence, "sequence".to_string(), None)
+            .unwrap()
+        };
+        let mut random = crate::test_random::XorShift(0xA54F_F53A_5F1D_36F1);
+        let mut compared = 0;
+        for _ in 0..60 {
+            // A short gene with long open reading frames by chance around it.
+            let noise = |random: &mut crate::test_random::XorShift| -> Vec<u8> {
+                (0..400)
+                    .map(|_| b"ACGCGT"[(random.next() % 6) as usize])
+                    .collect()
+            };
+            let mut sequence = noise(&mut random);
+            sequence.extend_from_slice(b"AGGAGGTAACAATG");
+            for _ in 0..50 {
+                let codon = [
+                    b"GCT", b"GAA", b"AAA", b"CTG", b"GGC", b"ACC", b"GTT", b"CGT",
+                ][(random.next() % 8) as usize];
+                sequence.extend_from_slice(codon);
+            }
+            sequence.extend_from_slice(b"TAA");
+            let gene_end = sequence.len();
+            sequence.extend(noise(&mut random));
+
+            if circular::cut_between_reading_frames(&sequence, &[11, 4]).is_clean {
+                continue;
+            }
+            let (circle, linear) = (predict(&sequence, true), predict(&sequence, false));
+            let coding_score = |results: &OrphosResults| {
+                results
+                    .genes
+                    .iter()
+                    .find(|gene| {
+                        (gene.coordinates.begin, gene.coordinates.end) == (gene_end - 155, gene_end)
+                    })
+                    .map(|gene| gene.score.coding_score)
+            };
+            if let (Some(on_circle), Some(on_line)) = (coding_score(&circle), coding_score(&linear))
+                && circle.metagenomic_model == linear.metagenomic_model
+            {
+                assert!(
+                    (on_circle - on_line).abs() < 1e-9,
+                    "{on_circle} on the circle, {on_line} on the linear sequence"
+                );
+                compared += 1;
+            }
+        }
+        assert!(compared > 10, "only {compared} compared");
+    }
+
+    /// The bases next to the cut of a long circle, which the prediction reads
+    /// twice, do not count twice in its model and its GC content.
+    #[test]
+    fn test_circular_prediction_counts_every_base_once() {
+        // Overlapping genes all around, GC-rich ones on one half.
+        let mut random = crate::test_random::XorShift(0x5BE0_CD19_137E_2179);
+        let mut sequence = Vec::new();
+        for gene in 0..200 {
+            let codons: [&[u8]; 4] = if gene < 100 {
+                [b"GCC", b"GGC", b"CTG", b"CGC"]
+            } else {
+                [b"AAA", b"GAA", b"ATT", b"ACA"]
+            };
+            sequence.extend_from_slice(b"ATGAAA");
+            for _ in 0..200 {
+                sequence.extend_from_slice(codons[(random.next() % 4) as usize]);
+            }
+            sequence.extend_from_slice(b"GGAGGTAAAGC");
+        }
+        let cut = circular::cut_between_reading_frames(&sequence, &[11]);
+        assert!(!cut.is_clean);
+
+        let gc_content = EncodedSequence::without_masking(&sequence).gc_content;
+        for metagenomic in [false, true] {
+            let results = OrphosAnalyzer::new(OrphosConfig {
+                circular: true,
+                metagenomic,
+                quiet: true,
+                ..OrphosConfig::default()
+            })
+            .analyze_sequence_bytes(&sequence, "circle".to_string(), None)
+            .unwrap();
+            assert_eq!(results.sequence_info.gc_content, gc_content);
+            assert_eq!(results.sequence_info.length, sequence.len());
+            if !metagenomic {
+                assert_eq!(results.training_used.gc_content, gc_content);
+            }
+        }
+    }
+
+    #[test]
+    fn test_translation_tables_are_those_genes_are_predicted_with() {
+        let translation_tables = |metagenomic, translation_table| {
+            OrphosAnalyzer::new(OrphosConfig {
+                metagenomic,
+                translation_table,
+                ..OrphosConfig::default()
+            })
+            .translation_tables()
+        };
+        assert_eq!(translation_tables(false, None), [11]);
+        assert_eq!(translation_tables(false, Some(4)), [4]);
+        assert_eq!(translation_tables(true, None), [11, 4]);
+    }
+
+    /// A reading frame that goes around more than once before its stop codon
+    /// still has a gene, of one turn at most.
+    #[test]
+    fn test_circular_prediction_of_a_reading_frame_of_more_than_one_turn() {
+        let mut random = crate::test_random::XorShift(0x428A_2F98_D728_AE22);
+        // These codons make no stop codon in any frame of this strand, so
+        // that every frame leads to the only one, around the circle.
+        let mut codons = |count: usize| -> Vec<u8> {
+            let codons = [b"GCC", b"GGC", b"ACC", b"CGC", b"GTC", b"AAC"];
+            (0..count)
+                .flat_map(|_| *codons[(random.next() % 6) as usize])
+                .collect()
+        };
+        let has_gene = |genes: &[String], begin: usize, end: usize| {
+            let gene = format!("{begin} {end} + ");
+            genes.iter().any(|found| found.starts_with(&gene))
+        };
+
+        // The first two genes begin in other frames than the third one, the
+        // only one that leads to the stop codon within one turn.
+        let mut sequence = Vec::new();
+        let mut begin = 0;
+        for _ in 0..3 {
+            sequence.extend_from_slice(b"AGGAGGTCAAC");
+            begin = sequence.len();
+            sequence.extend_from_slice(b"ATGGCC");
+            sequence.extend(codons(90));
+        }
+        sequence.extend_from_slice(b"TAAC");
+        let length = sequence.len();
+        assert_ne!(length % 3, 0);
+        for origin in [0, 1, 300, 555] {
+            let rotated = [&sequence[origin..], &sequence[..origin]].concat();
+            let genes = circular_genes(&rotated, origin, true);
+            assert!(has_gene(&genes, begin, length - 2), "{genes:#?}");
+        }
+
+        // A gene that takes the whole circle, stop codon next to start codon.
+        let sequence = [b"ATGGCC".to_vec(), codons(200), b"AGGAGGTCAAACTAA".to_vec()].concat();
+        let genes = circular_genes(&sequence, 0, true);
+        assert!(has_gene(&genes, 0, sequence.len() - 1), "{genes:#?}");
+    }
+
+    /// Circles that are short or have no stop codon, on which open reading
+    /// frames can go around more than once.
+    #[test]
+    fn test_circular_prediction_of_short_and_odd_sequences() {
+        let mut random = crate::test_random::XorShift(0x9B05_688C_2B3E_6C1F);
+        let mut sequences: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            b"ATG".to_vec(),
+            vec![b'A'; 300],
+            vec![b'N'; 300],
+            b"ATGGCT".repeat(100),
+            [b"ATG".to_vec(), b"GCT".repeat(100), b"TAAG".to_vec()].concat(),
+        ];
+        for length in (90..700).step_by(7) {
+            sequences.push(
+                (0..length)
+                    .map(|_| b"ACGCGT"[(random.next() % 6) as usize])
+                    .collect(),
+            );
+        }
+        for sequence in &sequences {
+            circular_genes(sequence, 0, true);
+            if sequence.len() >= MIN_SEQUENCE_LENGTH {
+                circular_genes(sequence, 0, false);
+            }
         }
     }
 
@@ -1765,7 +2285,6 @@ mod tests {
         add_sorted_nodes(
             &encoded,
             &mut nodes,
-            false,
             false,
             get_preset_training_ref(10).unwrap(),
         )

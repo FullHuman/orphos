@@ -25,7 +25,7 @@
 //! - `-f, --format <FORMAT>`: Output format: gbk, gff, sco, gca, bed (default: gbk)
 //! - `-p, --mode <MODE>`: Analysis mode: single or meta (default: single)
 //! - `-c, --closed`: Closed ends (no genes off edges)
-//! - `-r, --circular`: Circular topology (allow wraparound genes)
+//! - `-r, --circular`: Circular sequences (find genes across the origin, none off edges)
 //! - `-m, --mask`: Mask runs of N's
 //! - `-q, --quiet`: Suppress progress messages
 //! - `-g, --translation-table <TABLE>`: Translation table 1-25 (default: auto)
@@ -49,11 +49,11 @@
 //! ### Complete Circular Genome
 //!
 //! ```bash
-//! orphos-cli -i plasmid.fasta -c -o plasmid.gbk
+//! orphos-cli -i plasmid.fasta -r -o plasmid.gbk
 //! ```
 //!
 //! ```bash
-//! orphos-cli -i plasmid.fasta -r -o plasmid.gff
+//! orphos-cli -i plasmid.fasta -r -f gff -o plasmid.gff
 //! ```
 
 use clap::{Arg, ArgAction, Command};
@@ -136,7 +136,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .short('r')
                 .long("circular")
                 .action(ArgAction::SetTrue)
-                .help("Circular topology (allow wraparound genes)"),
+                .help("Circular sequences (find genes across the origin, none off edges)"),
         )
         .arg(
             Arg::new("mask")

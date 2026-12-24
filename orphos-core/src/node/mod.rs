@@ -16,7 +16,7 @@ mod utilities;
 mod validation;
 
 pub use creation::add_nodes;
-pub(crate) use creation::add_sorted_nodes;
+pub(crate) use creation::{CodonTables, add_sorted_nodes};
 pub use dicodon::calculate_dicodon_gene;
 pub use management::*;
 pub(crate) use motifs::{MotifSite, RbsLookup, motif_site, motif_sites};

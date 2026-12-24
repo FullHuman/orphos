@@ -118,7 +118,13 @@ pub struct OrphosConfig {
     /// Treat sequences as circular topology for wraparound gene detection.
     ///
     /// When `true`, sequence end and start are treated as adjacent so genes
-    /// can span the breakpoint. This is independent from `closed_ends`.
+    /// can span the breakpoint, and no gene is reported as partial. The genes
+    /// do not depend on where in the circle the sequence begins. They are in the
+    /// order of their `begin`, which is greater than `end` for a gene across
+    /// the breakpoint. Overlapping genes can both be across it.
+    ///
+    /// Every sequence is taken to be a complete circle. Cannot be combined
+    /// with `closed_ends`.
     ///
     /// **Default**: `false` (linear topology)
     pub circular: bool,
@@ -174,6 +180,14 @@ pub struct OrphosConfig {
     ///
     /// **Default**: `None` (use all available cores)
     pub num_threads: Option<usize>,
+}
+
+impl OrphosConfig {
+    /// Whether no gene may run off the ends of the sequence: they are closed,
+    /// or there are none.
+    pub(crate) const fn has_no_edges(&self) -> bool {
+        self.closed_ends || self.circular
+    }
 }
 
 impl Default for OrphosConfig {

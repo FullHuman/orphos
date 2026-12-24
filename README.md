@@ -151,7 +151,7 @@ options = orphos.OrphosOptions(
 result = orphos.analyze_file("genome.fasta", options)
 ```
 
-For circular chromosomes/plasmids, enable wraparound detection with `--circular` in CLI or `circular=True` in Python options.
+For complete circular chromosomes and plasmids, `--circular` in the CLI or `circular=True` in the Python options finds the genes that span the origin of the sequence.
 
 ### Rust Library (orphos-core)
 

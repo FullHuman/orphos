@@ -52,8 +52,7 @@ pub fn split_by_strand(nodes: &mut [Node]) -> (StrandNodes<'_>, StrandNodes<'_>)
 /// The walks over the nodes that reset their per-frame state at each stop
 /// node start the reverse strand from the state the forward strand's walk
 /// left behind, as Prodigal does; such a start node is the only node that
-/// sees it. `add_nodes` creates one only for a gene that wraps around a
-/// circular sequence.
+/// sees it. `add_nodes` creates none.
 pub fn has_start_before_stop(nodes: &StrandNodes) -> bool {
     let mut stop_seen = [false; 3];
     for node in nodes.iter() {
